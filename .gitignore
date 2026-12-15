@@ -1,0 +1,7 @@
+/vendor/
+/composer.lock
+/inventory*.csv
+/inventory*.json
+/.idea/
+/.vscode/
+.DS_Store

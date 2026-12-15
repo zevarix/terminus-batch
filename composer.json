@@ -1,0 +1,26 @@
+{
+    "name": "zevarix/terminus-batch",
+    "description": "Read-only Drupal inventory across Pantheon environments with Terminus 4.",
+    "type": "terminus-plugin",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2"
+    },
+    "autoload": {
+        "psr-4": {
+            "Zevarix\\TerminusBatch\\": "src/"
+        }
+    },
+    "extra": {
+        "terminus": {
+            "compatible-version": "^4"
+        }
+    },
+    "scripts": {
+        "lint": "find src tests -name '*.php' -print0 | xargs -0 -n1 php -l",
+        "test": [
+            "@lint",
+            "bash tests/cli.sh"
+        ]
+    }
+}
