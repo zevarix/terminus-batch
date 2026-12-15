@@ -11,7 +11,9 @@ export HOME="$sandbox" TERMINUS_USER_HOME="$sandbox"
 export XDG_CONFIG_HOME="$sandbox/.config" COMPOSER_HOME="$sandbox/.composer"
 unset TERMINUS_MACHINE_TOKEN TERMINUS_TOKEN COMPOSER_AUTH GH_TOKEN GITHUB_TOKEN
 "$cli" --no-interaction self:plugin:install "$PWD"
-"$cli" help batch:inventory | grep -q 'batch:inventory'
+for report in inventory status config updates; do
+  "$cli" help "batch:$report" | grep "batch:$report" >/dev/null
+done
 
 # Invoke the real CLI by absolute path. Only its child queries use the double.
 mkdir "$sandbox/bin"

@@ -5,136 +5,49 @@ declare(strict_types=1);
 namespace Zevarix\TerminusBatch;
 
 use InvalidArgumentException;
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
-use Symfony\Component\Process\Process;
+use UnexpectedValueException;
 
 final class Inventory
 {
-    private array $modules = [];
+    private array $names = [];
+    private string $filter = '';
 
     public function __construct(private readonly array $options)
     {
-        foreach (['format' => ['table', 'json', 'csv'], 'type' => ['all', 'module', 'theme'],
-            'status' => ['all', 'enabled', 'disabled']] as $key => $choices) {
-            if (!in_array($options[$key], $choices, true)) {
-                throw new InvalidArgumentException("Use --$key with one of " . implode(', ', $choices) . '.');
-            }
+        if (!in_array($options['type'], ['all', 'module', 'theme'], true)) {
+            throw new InvalidArgumentException('Use --type with all, module or theme.');
         }
-        foreach (['jobs' => 8, 'timeout' => 600] as $key => $max) {
-            if (!preg_match('/\A[1-9][0-9]*\z/', (string) $options[$key]) || $options[$key] > $max) {
-                throw new InvalidArgumentException("Use an integer from 1 to $max for --$key.");
-            }
+        if (!in_array($options['status'], ['all', 'enabled', 'disabled'], true)) {
+            throw new InvalidArgumentException('Use --status with all, enabled or disabled.');
         }
-        if ($options['module'] !== '') {
-            if ($options['type'] === 'theme') {
-                throw new InvalidArgumentException('Cannot combine --module with --type=theme.');
+        foreach (['module', 'theme', 'project'] as $key) {
+            if ($options[$key] === '') {
+                continue;
             }
-            $this->modules = array_unique(explode(',', (string) $options['module']));
-            foreach ($this->modules as $module) {
-                if (!preg_match('/\A[a-zA-Z][a-zA-Z0-9_]*\z/', $module)) {
-                    throw new InvalidArgumentException('Use comma-separated module machine names with --module.');
+            if ($this->filter !== '') {
+                throw new InvalidArgumentException('Choose one of --module, --theme or --project.');
+            }
+            if ($key !== 'project' && !in_array($options['type'], ['all', $key], true)) {
+                throw new InvalidArgumentException("Incompatible --type and --$key.");
+            }
+            $this->filter = $key;
+            $this->names = array_unique(explode(',', $options[$key]));
+            foreach ($this->names as $name) {
+                if (!preg_match('/\A[a-zA-Z0-9_][a-zA-Z0-9_-]*\z/', $name)) {
+                    throw new InvalidArgumentException("Use comma-separated machine names with --$key.");
                 }
             }
         }
     }
 
-    /** Validate the whole selection before starting any child processes. */
-    public function targets(array $targets): array
+    /** Validate every extension before deciding whether a name is missing. */
+    public function extensions(array $extensions): array
     {
-        if ($this->options['stdin']) {
-            if ($targets) {
-                throw new InvalidArgumentException('Choose positional targets or --stdin.');
-            }
-            while (($line = fgets(STDIN)) !== false) {
-                if (trim($line) !== '') {
-                    $targets[] = trim($line);
-                }
-            }
-        }
-        if (!$targets) {
-            throw new InvalidArgumentException('Provide at least one site.env target or use --stdin.');
-        }
-        $env = $this->options['env'];
-        $unique = [];
-        foreach ($targets as $target) {
-            if ($env !== '') {
-                $target .= '.' . $env;
-            }
-            if (!preg_match('/\A[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*\z/', $target)) {
-                throw new InvalidArgumentException('Use site.env targets or bare site names with --env.');
-            }
-            $unique[$target] = true;
-        }
-        return array_keys($unique);
-    }
-
-    /** Keep at most --jobs children active and return results in input order. */
-    public function run(array $targets): array
-    {
-        $next = 0;
-        $active = [];
-        $results = [];
-        while ($next < count($targets) || $active) {
-            while ($next < count($targets) && count($active) < $this->options['jobs']) {
-                $target = $targets[$next++];
-                $process = new Process([
-                    'terminus', '--no-interaction', '--no-ansi', 'remote:drush', $target, '--',
-                    'pm:list', '--fields=name,type,status,version,project', '--format=json',
-                ]);
-                $process->setTimeout((int) $this->options['timeout']);
-                try {
-                    $process->start();
-                    $active[$target] = $process;
-                } catch (\RuntimeException) {
-                    $results[$target] = [['result' => 'error', 'detail' => 'Could not start Terminus']];
-                }
-            }
-            foreach ($active as $target => $process) {
-                try {
-                    $process->checkTimeout();
-                    if ($process->isRunning()) {
-                        continue;
-                    }
-                    if (!$process->isSuccessful()) {
-                        $results[$target] = [[
-                            'result' => 'error',
-                            'detail' => 'Terminus exit ' . $process->getExitCode(),
-                        ]];
-                    } else {
-                        $results[$target] = $this->extensions($process->getOutput());
-                    }
-                } catch (ProcessTimedOutException) {
-                    $results[$target] = [['result' => 'error', 'detail' => 'Timed out']];
-                } catch (\JsonException | \UnexpectedValueException) {
-                    $results[$target] = [['result' => 'error', 'detail' => 'Invalid Drush response']];
-                } catch (\RuntimeException) {
-                    $results[$target] = [['result' => 'error', 'detail' => 'Process failed']];
-                }
-                unset($active[$target]);
-            }
-            if ($active && ($next === count($targets) || count($active) >= $this->options['jobs'])) {
-                usleep(25000);
-            }
-        }
-
-        $rows = [];
-        foreach ($targets as $target) {
-            [$site, $env] = explode('.', $target);
-            foreach ($results[$target] as $row) {
-                $rows[] = compact('site', 'env') + $row;
-            }
-        }
-        return $rows;
-    }
-
-    /** A missing module is meaningful only after validating the full response. */
-    private function extensions(string $output): array
-    {
-        $extensions = json_decode($output, true, 32, JSON_THROW_ON_ERROR);
-        if (!is_array($extensions) || !$extensions) {
-            throw new \UnexpectedValueException();
+        if (!$extensions) {
+            throw new UnexpectedValueException();
         }
         $found = [];
+        $excluded = [];
         foreach ($extensions as $extension) {
             if (
                 !is_array($extension)
@@ -146,41 +59,85 @@ final class Inventory
                 || !is_scalar($extension['version'] ?? '')
                 || !is_scalar($extension['project'] ?? '')
             ) {
-                throw new \UnexpectedValueException();
+                throw new UnexpectedValueException();
             }
             $type = $extension['type'];
             $name = $extension['name'];
             $status = strtolower($extension['status']);
             $version = (string) ($extension['version'] ?? '');
             $project = (string) ($extension['project'] ?? '');
-            $found["$type/$name"] = compact('type', 'name', 'status', 'version', 'project');
-        }
-
-        $rows = [];
-        $status = $this->options['status'];
-        if ($this->modules) {
-            foreach ($this->modules as $name) {
-                $extension = $found["module/$name"] ?? null;
-                if (!$extension) {
-                    $rows[] = ['type' => 'module', 'name' => $name, 'result' => 'missing'];
-                } elseif ($status !== 'all' && $status !== $extension['status']) {
-                    $rows[] = ['type' => 'module', 'name' => $name, 'result' => 'no_match'];
-                } else {
-                    $rows[] = $extension + ['result' => 'ok'];
+            $key = "$type/$name";
+            if (isset($found[$key]) || isset($excluded[$key])) {
+                throw new UnexpectedValueException();
+            }
+            if ($this->options['no-core']) {
+                $path = $extension['path'] ?? null;
+                if (!is_string($path) || $path === '' || str_starts_with($path, '/')) {
+                    throw new UnexpectedValueException();
+                }
+                if (str_starts_with($path, 'core/')) {
+                    $excluded[$key] = true;
+                    continue;
                 }
             }
-            return $rows;
+            $found[$key] = compact('type', 'name', 'status', 'version', 'project') + ['result' => 'ok'];
         }
 
         ksort($found);
-        foreach ($found as $extension) {
-            if (
-                ($this->options['type'] === 'all' || $this->options['type'] === $extension['type'])
-                && ($status === 'all' || $status === $extension['status'])
-            ) {
-                $rows[] = $extension + ['result' => 'ok'];
-            }
+        $rows = [];
+        $type = $this->options['type'];
+        $status = $this->options['status'];
+        $matches = static fn(array $row): bool =>
+            ($type === 'all' || $type === $row['type']) && ($status === 'all' || $status === $row['status']);
+
+        if (!$this->names) {
+            return array_values(array_filter($found, $matches)) ?: [['result' => 'no_match']];
         }
-        return $rows ?: [['result' => 'no_match']];
+        foreach ($this->names as $name) {
+            if ($this->filter === 'project') {
+                $candidates = array_filter($found, static fn(array $row): bool => $row['project'] === $name);
+                $fallback = ['project' => $name, 'result' => 'no_match'];
+            } else {
+                $key = $this->filter . '/' . $name;
+                $candidates = isset($found[$key]) ? [$found[$key]] : [];
+                $fallback = [
+                    'type' => $this->filter,
+                    'name' => $name,
+                    'result' => ($candidates || isset($excluded[$key])) ? 'no_match' : 'missing',
+                ];
+            }
+            $selected = array_values(array_filter($candidates, $matches));
+            array_push($rows, ...($selected ?: [$fallback]));
+        }
+        return $rows;
+    }
+
+    /** Count extensions by version. Targets in the total row count distinct environments. */
+    public static function summary(array $rows, int $targets): array
+    {
+        $empty = ['enabled' => 0, 'disabled' => 0, 'missing' => 0, 'no_match' => 0, 'errors' => 0];
+        $counts = $empty;
+        $groups = [];
+        $failures = [];
+        foreach ($rows as $row) {
+            if ($row['result'] === 'error') {
+                $counts['errors']++;
+                $failures[] = $row['site'] . '.' . $row['env'] . ' (' . $row['detail'] . ')';
+                continue;
+            }
+            $type = $row['type'] ?: ($row['project'] !== '' ? 'project' : '');
+            $name = $row['name'] ?: $row['project'];
+            $version = $row['version'];
+            $key = json_encode([$type, $name, $version], JSON_THROW_ON_ERROR);
+            $groups[$key] ??= compact('type', 'name', 'version') + $empty + ['targets' => 0, 'detail' => ''];
+            $category = $row['result'] === 'ok' ? $row['status'] : $row['result'];
+            $groups[$key][$category]++;
+            $groups[$key]['targets']++;
+            $counts[$category]++;
+        }
+        ksort($groups, SORT_NATURAL);
+        $groups[] = ['type' => 'total', 'name' => '', 'version' => ''] + $counts
+            + ['targets' => $targets, 'detail' => implode(', ', $failures)];
+        return array_values($groups);
     }
 }

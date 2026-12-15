@@ -9,11 +9,11 @@ function check(bool $condition, string $message): void
     }
 }
 
-function run(array $args, int $exit = 0, string $stdin = ''): string
+function run(array $args, int $exit = 0, string $stdin = '', string $command = 'inventory'): string
 {
-    global $argv;
+    global $argv, $stderr;
     $process = proc_open(
-        [$argv[1], '--no-ansi', '--no-interaction', 'batch:inventory', ...$args],
+        [$argv[1], '--no-ansi', '--no-interaction', 'batch:' . $command, ...$args],
         [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
         $pipes
     );
@@ -29,15 +29,19 @@ function run(array $args, int $exit = 0, string $stdin = ''): string
     return $stdout;
 }
 
-function report(array $args, int $exit = 0, string $stdin = ''): array
+function report(array $args, int $exit = 0, string $stdin = '', string $command = 'inventory'): array
 {
-    return json_decode(run([...$args, '--format=json'], $exit, $stdin), true, 32, JSON_THROW_ON_ERROR);
+    return json_decode(run([...$args, '--format=json'], $exit, $stdin, $command), true, 32, JSON_THROW_ON_ERROR);
 }
 
 foreach ([
     [], ['--stdin'], ['one.test', 'bad'], ['one', '--env=bad.name'], ['one.test', '--env=test'],
     ['one.test', '--stdin'], ['one.test', '--jobs=0'], ['one.test', '--jobs=9'],
     ['one.test', '--timeout=-1'], ['one.test', '--module=a,,b'], ['one.test', '--type=theme', '--module=node'],
+    ['--org=example'], ['--tag=x', '--env=test'], ['one', '--org=x', '--env=test'],
+    ['--org=x', '--stdin', '--env=test'], ['--org=x', '--env=test', '--tag='],
+    ['--org=x', '--env=bad.env'], ['--org=example', '--env=test', '--module=node', '--project=x'],
+    ['one.test', '--theme=example', '--type=module'], ['one.test', '--project=a,,b'],
     ['one.test', '--status=unknown'], ['one.test', '--format=html'],
 ] as $args) {
     run($args, 2);
@@ -76,3 +80,64 @@ check($cells[5] === "'=1+1" && $cells[6] === 'Example, Inc.', 'CSV quoting');
 $table = run(['one.test']);
 check(str_contains($table, 'example_theme') && str_contains($table, 'webform'), 'Table is incomplete');
 echo "PASS  CSV and table output\n";
+
+$log = getenv('HOME') . '/queries';
+$before = count(file($log));
+$rows = report(['--org=Example Org', '--tag=shared sites', '--env=preview', '--dry-run']);
+check(array_column($rows, 'site') === ['one', 'two'] && $rows[0]['env'] === 'preview', 'Organization selection');
+check($rows[0]['command'] === 'pm:list' && count(file($log)) === $before + 1, 'Dry run invoked Drush');
+foreach (['config', 'status', 'updates'] as $command) {
+    report(['one.test', '--dry-run'], command: $command);
+}
+check(count(file($log)) === $before + 1, 'Explicit dry run invoked a subprocess');
+foreach (['empty' => 2, 'broken' => 1, 'failed' => 1] as $org => $exit) {
+    run(["--org=$org", '--env=dev'], $exit);
+}
+check(count(file($log)) === $before + 4, 'An invalid site list ran Drush');
+echo "PASS  Organization and tag selection, invalid lists and previews\n";
+
+$rows = report(['--org=all-sites', '--env=test', '--module=webform', '--summary', '--progress']);
+check(str_contains($stderr, '[2/2]'), 'Missing progress on stderr');
+check(array_column($rows, 'version') === ['6.2.0', '6.3.0', ''], 'Version distribution');
+check($rows[0]['disabled'] === 1 && $rows[1]['enabled'] === 1 && $rows[2]['targets'] === 2, 'Summary counts');
+$rows = report(['one.test', 'failed.test', '--theme=example_theme,absent', '--summary'], 1);
+$total = end($rows);
+check($total['enabled'] === 1 && $total['missing'] === 1 && $total['errors'] === 1, 'Missing and failed counts');
+check($total['targets'] === 2 && str_contains($total['detail'], 'failed.test'), 'Partial summary');
+$rows = report(['one.test', '--project=webform']);
+check(array_column($rows, 'name') === ['webform', 'webform_ui'], 'Project submodules');
+$rows = report(['one.test', '--no-core']);
+check(array_column($rows, 'name') === ['example'], 'Core exclusion');
+check(!isset($rows[0]['path']), 'Local extension path leaked');
+$rows = report(['one.test', '--module=node,missing', '--no-core']);
+check(array_column($rows, 'result') === ['no_match', 'missing'], 'Exclusion and absence must differ');
+$rows = report(['one.test', '--theme=claro', '--no-core']);
+check($rows[0]['result'] === 'no_match', 'Core theme was included');
+echo "PASS  Progress, versions, themes, projects, core exclusion and totals\n";
+
+$rows = report(['one.test', 'offline.test', 'failed.test'], 1, command: 'status');
+check(array_column($rows, 'result') === ['ok', 'error', 'error'], 'Incomplete bootstrap');
+check($rows[0]['db-status'] === 'Connected' && !isset($rows[0]['other']), 'Status output fields');
+$rows = report(['one.test', 'clean.test'], command: 'config');
+check(array_column($rows, 'state') === ['Different', 'Only in DB', 'Only in sync dir', ''], 'Configuration states');
+$rows = report(['one.test', 'clean.test', 'bad.test', '--summary'], 1, command: 'config');
+check(array_column($rows, 'result') === ['drift', 'clean', 'error'], 'Configuration summary');
+check($rows[0]['different'] === 1 && $rows[0]['db_only'] === 1 && $rows[0]['sync_only'] === 1, 'Drift totals');
+check(array_column($rows, 'count') === [3, 0, ''], 'Unknown drift shown as zero');
+echo "PASS  Site status, configuration drift and incomplete reports\n";
+
+$rows = report(['one.test', 'clean.test', 'current.test', 'bad.test', 'silent.test'], 1, command: 'updates');
+check(array_column($rows, 'result') === ['pending', 'pending', 'current', 'current', 'error', 'error'], 'Update status');
+check(array_column($rows, 'update_id') === ['11001', 'rebuild', '', '', '', ''], 'Hook IDs');
+$rows = report(['one.test', 'clean.test', 'failed.test', '--summary'], 1, command: 'updates');
+check(array_column($rows, 'count') === [2, 0, ''], 'Update totals');
+echo "PASS  Database hooks, post-updates and empty output handling\n";
+
+foreach (['status' => 'Database', 'config' => 'DB only', 'updates' => 'Update ID'] as $command => $header) {
+    $args = $command === 'config' ? ['one.test', '--summary'] : ['one.test'];
+    $table = run($args, command: $command);
+    check(str_contains($table, $header), "Missing table heading for $command");
+    $csv = run([...$args, '--format=csv'], command: $command);
+    check(str_starts_with($csv, 'site,env,') && str_contains($csv, "\none,test,"), "Invalid CSV for $command");
+}
+echo "PASS  Table and CSV output across reports\n";

@@ -1,8 +1,9 @@
 {
     "name": "zevarix/terminus-batch",
-    "description": "Read-only Drupal inventory across Pantheon environments with Terminus 4.",
+    "description": "Read-only Drupal inventory, runtime, configuration drift and database update reports for Terminus 4.",
     "type": "terminus-plugin",
     "license": "MIT",
+    "keywords": ["terminus", "pantheon", "drupal", "drush", "inventory"],
     "require": {
         "php": ">=8.2"
     },
