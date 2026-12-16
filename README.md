@@ -18,13 +18,17 @@ Use PHP 8.2 or newer, Composer 2, Git and Terminus 4. Put `terminus` on your `PA
 [remote Drush](https://docs.pantheon.io/terminus/commands/remote-drush) with JSON support. The report formats were
 checked with Drush 13.
 
+Install [v0.1.0](CHANGELOG.md) from a directory where you can keep the checkout.
+
 ```sh
-terminus self:plugin:install https://github.com/zevarix/terminus-batch.git
+git clone --branch v0.1.0 --depth 1 https://github.com/zevarix/terminus-batch.git
+terminus self:plugin:install "$PWD/terminus-batch"
 terminus list batch
 terminus help batch:inventory
 ```
 
-This installs the default branch. Authenticate with Terminus before querying an organization or site.
+Keep the checkout in place while the plugin is installed. Authenticate with Terminus before querying a site or
+organization.
 
 ## Review a group of sites
 
