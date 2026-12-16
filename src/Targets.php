@@ -8,9 +8,16 @@ use InvalidArgumentException;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
+/** @phpstan-import-type Options from BatchRunner */
 final class Targets
 {
-    /** Validate the entire selection before issuing any Drush queries. */
+    /**
+     * Validate the entire selection before issuing any Drush queries.
+     *
+     * @param list<string> $targets
+     * @param Options $options
+     * @return non-empty-list<string>
+     */
     public static function resolve(array $targets, array $options): array
     {
         $env = $options['env'];
@@ -60,6 +67,7 @@ final class Targets
         return array_keys($unique);
     }
 
+    /** @return list<string> */
     private static function organization(string $org, string $tag, int $timeout): array
     {
         $args = ['terminus', '--no-interaction', '--no-ansi', 'org:site:list', $org, '--fields=name', '--format=json'];

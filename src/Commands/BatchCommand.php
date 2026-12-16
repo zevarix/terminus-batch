@@ -12,6 +12,7 @@ use Zevarix\TerminusBatch\Query;
 use Zevarix\TerminusBatch\Report;
 use Zevarix\TerminusBatch\Targets;
 
+/** @phpstan-import-type Options from BatchRunner */
 final class BatchCommand extends TerminusCommand
 {
     private const COMMON = [
@@ -41,6 +42,8 @@ final class BatchCommand extends TerminusCommand
      * @command batch:inventory
      * @param array $targets One or more site.env targets, or site names with --env.
      * @param array $options Command options.
+     * @phpstan-param list<string> $targets
+     * @phpstan-param Options $options
      * @option stdin Read targets from standard input, one per line.
      * @option org Select sites by organization name, label or ID. Requires --env.
      * @option tag Limit --org to sites with this tag.
@@ -70,6 +73,8 @@ final class BatchCommand extends TerminusCommand
      * @command batch:status
      * @param array $targets One or more site.env targets, or site names with --env.
      * @param array $options Command options.
+     * @phpstan-param list<string> $targets
+     * @phpstan-param Options $options
      * @option stdin Read targets from standard input, one per line.
      * @option org Select sites by organization name, label or ID. Requires --env.
      * @option tag Limit --org to sites with this tag.
@@ -92,6 +97,8 @@ final class BatchCommand extends TerminusCommand
      * @command batch:config
      * @param array $targets One or more site.env targets, or site names with --env.
      * @param array $options Command options.
+     * @phpstan-param list<string> $targets
+     * @phpstan-param Options $options
      * @option stdin Read targets from standard input, one per line.
      * @option org Select sites by organization name, label or ID. Requires --env.
      * @option tag Limit --org to sites with this tag.
@@ -115,6 +122,8 @@ final class BatchCommand extends TerminusCommand
      * @command batch:updates
      * @param array $targets One or more site.env targets, or site names with --env.
      * @param array $options Command options.
+     * @phpstan-param list<string> $targets
+     * @phpstan-param Options $options
      * @option stdin Read targets from standard input, one per line.
      * @option org Select sites by organization name, label or ID. Requires --env.
      * @option tag Limit --org to sites with this tag.
@@ -132,11 +141,18 @@ final class BatchCommand extends TerminusCommand
         return $this->executeReport(Query::Updates, $targets, $options);
     }
 
+    /**
+     * @param list<string> $targets
+     * @param Options $options
+     */
     private function executeReport(Query $query, array $targets, array $options): int
     {
         try {
-            foreach ($options as $key => $value) {
-                if (($value === null || $value === '') && $this->input()->hasParameterOption("--$key")) {
+            foreach (array_keys($options) as $key) {
+                if (
+                    $this->input()->hasParameterOption("--$key")
+                    && in_array($this->input()->getOption($key), [null, ''], true)
+                ) {
                     throw new InvalidArgumentException("Provide a value for --$key.");
                 }
             }
@@ -163,7 +179,7 @@ final class BatchCommand extends TerminusCommand
 
         $rows = $runner->run($targets, $query, $inventory, !$this->output()->isQuiet());
         $failed = in_array('error', array_column($rows, 'result'), true);
-        if ($inventory && $options['summary']) {
+        if ($inventory && ($options['summary'] ?? false)) {
             $rows = Inventory::summary($rows, count($targets));
         }
         Report::write($this->output(), $rows, $options['format']);

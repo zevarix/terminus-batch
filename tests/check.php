@@ -2,48 +2,20 @@
 
 declare(strict_types=1);
 
-function check(bool $condition, string $message): void
-{
-    if (!$condition) {
-        throw new RuntimeException($message);
-    }
-}
+require __DIR__ . '/helpers.php';
 
-function run(array $args, int $exit = 0, string $stdin = '', string $command = 'inventory'): string
-{
-    global $argv, $stderr;
-    $process = proc_open(
-        [$argv[1], '--no-ansi', '--no-interaction', 'batch:' . $command, ...$args],
-        [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
-        $pipes
-    );
-    fwrite($pipes[0], $stdin);
-    fclose($pipes[0]);
-    $stdout = stream_get_contents($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $actual = proc_close($process);
-    check($actual === $exit, implode(' ', $args) . " expected $exit, got $actual\n$stdout\n$stderr");
-    check(!str_contains($stdout . $stderr, 'private remote diagnostic'), 'Child diagnostics leaked');
-    return $stdout;
-}
-
-function report(array $args, int $exit = 0, string $stdin = '', string $command = 'inventory'): array
-{
-    return json_decode(run([...$args, '--format=json'], $exit, $stdin, $command), true, 32, JSON_THROW_ON_ERROR);
-}
-
-foreach ([
+$invalid = [
     [], ['--stdin'], ['one.test', 'bad'], ['one', '--env=bad.name'], ['one.test', '--env=test'],
     ['one.test', '--stdin'], ['one.test', '--jobs=0'], ['one.test', '--jobs=9'],
     ['one.test', '--timeout=-1'], ['one.test', '--module=a,,b'], ['one.test', '--type=theme', '--module=node'],
     ['--org=example'], ['--tag=x', '--env=test'], ['one', '--org=x', '--env=test'],
     ['--org=x', '--stdin', '--env=test'], ['--org=x', '--env=test', '--tag='],
-    ['--org=x', '--env=bad.env'], ['--org=example', '--env=test', '--module=node', '--project=x'],
+    ['--org=x', '--env=test', '--tag'], ['--org=x', '--env=bad.env'],
+    ['--org=example', '--env=test', '--module=node', '--project=x'],
     ['one.test', '--theme=example', '--type=module'], ['one.test', '--project=a,,b'],
     ['one.test', '--status=unknown'], ['one.test', '--format=html'],
-] as $args) {
+];
+foreach ($invalid as $args) {
     run($args, 2);
 }
 check(!file_exists(getenv('HOME') . '/queries'), 'An invalid selection made a remote call');
@@ -51,7 +23,7 @@ echo "PASS  Input validation before execution\n";
 
 $rows = report(['slow.test', 'fast.dev', 'slow.test', '--jobs=2', '--module=webform,node,missing,node']);
 check(array_column($rows, 'site') === ['slow', 'slow', 'slow', 'fast', 'fast', 'fast'], 'Unstable order');
-check(count(file(getenv('HOME') . '/queries')) === 2, 'Duplicate query');
+check(queryCount(getenv('HOME') . '/queries') === 2, 'Duplicate query');
 check($rows[0]['status'] === 'disabled' && $rows[0]['version'] === '6.2.0', 'Disabled module');
 check($rows[1]['status'] === 'enabled' && $rows[1]['project'] === 'drupal', 'Enabled module');
 check($rows[2]['result'] === 'missing' && $rows[2]['name'] === 'missing', 'Missing module');
@@ -82,26 +54,30 @@ check(str_contains($table, 'example_theme') && str_contains($table, 'webform'), 
 echo "PASS  CSV and table output\n";
 
 $log = getenv('HOME') . '/queries';
-$before = count(file($log));
+$before = queryCount($log);
 $rows = report(['--org=Example Org', '--tag=shared sites', '--env=preview', '--dry-run']);
 check(array_column($rows, 'site') === ['one', 'two'] && $rows[0]['env'] === 'preview', 'Organization selection');
-check($rows[0]['command'] === 'pm:list' && count(file($log)) === $before + 1, 'Dry run invoked Drush');
+check($rows[0]['command'] === 'pm:list' && queryCount($log) === $before + 1, 'Dry run invoked Drush');
 foreach (['config', 'status', 'updates'] as $command) {
     report(['one.test', '--dry-run'], command: $command);
 }
-check(count(file($log)) === $before + 1, 'Explicit dry run invoked a subprocess');
+check(queryCount($log) === $before + 1, 'Explicit dry run invoked a subprocess');
 foreach (['empty' => 2, 'broken' => 1, 'failed' => 1] as $org => $exit) {
     run(["--org=$org", '--env=dev'], $exit);
 }
-check(count(file($log)) === $before + 4, 'An invalid site list ran Drush');
+check(queryCount($log) === $before + 4, 'An invalid site list ran Drush');
 echo "PASS  Organization and tag selection, invalid lists and previews\n";
 
-$rows = report(['--org=all-sites', '--env=test', '--module=webform', '--summary', '--progress']);
+$stderr = '';
+$rows = report(['--org=all-sites', '--env=test', '--module=webform', '--summary', '--progress'], diagnostics: $stderr);
 check(str_contains($stderr, '[2/2]'), 'Missing progress on stderr');
 check(array_column($rows, 'version') === ['6.2.0', '6.3.0', ''], 'Version distribution');
 check($rows[0]['disabled'] === 1 && $rows[1]['enabled'] === 1 && $rows[2]['targets'] === 2, 'Summary counts');
 $rows = report(['one.test', 'failed.test', '--theme=example_theme,absent', '--summary'], 1);
 $total = end($rows);
+if ($total === false || !is_string($total['detail'])) {
+    throw new RuntimeException('Missing summary or failure details.');
+}
 check($total['enabled'] === 1 && $total['missing'] === 1 && $total['errors'] === 1, 'Missing and failed counts');
 check($total['targets'] === 2 && str_contains($total['detail'], 'failed.test'), 'Partial summary');
 $rows = report(['one.test', '--project=webform']);
@@ -127,7 +103,8 @@ check(array_column($rows, 'count') === [3, 0, ''], 'Unknown drift shown as zero'
 echo "PASS  Site status, configuration drift and incomplete reports\n";
 
 $rows = report(['one.test', 'clean.test', 'current.test', 'bad.test', 'silent.test'], 1, command: 'updates');
-check(array_column($rows, 'result') === ['pending', 'pending', 'current', 'current', 'error', 'error'], 'Update status');
+$expected = ['pending', 'pending', 'current', 'current', 'error', 'error'];
+check(array_column($rows, 'result') === $expected, 'Update status');
 check(array_column($rows, 'update_id') === ['11001', 'rebuild', '', '', '', ''], 'Hook IDs');
 $rows = report(['one.test', 'clean.test', 'failed.test', '--summary'], 1, command: 'updates');
 check(array_column($rows, 'count') === [2, 0, ''], 'Update totals');

@@ -7,21 +7,24 @@ namespace Zevarix\TerminusBatch;
 use InvalidArgumentException;
 use UnexpectedValueException;
 
+/** @phpstan-import-type Options from BatchRunner */
 final class Inventory
 {
+    /** @var list<string> */
     private array $names = [];
     private string $filter = '';
 
+    /** @param Options $options */
     public function __construct(private readonly array $options)
     {
-        if (!in_array($options['type'], ['all', 'module', 'theme'], true)) {
+        if (!in_array($options['type'] ?? null, ['all', 'module', 'theme'], true)) {
             throw new InvalidArgumentException('Use --type with all, module or theme.');
         }
-        if (!in_array($options['status'], ['all', 'enabled', 'disabled'], true)) {
+        if (!in_array($options['status'] ?? null, ['all', 'enabled', 'disabled'], true)) {
             throw new InvalidArgumentException('Use --status with all, enabled or disabled.');
         }
         foreach (['module', 'theme', 'project'] as $key) {
-            if ($options[$key] === '') {
+            if (($options[$key] ?? '') === '') {
                 continue;
             }
             if ($this->filter !== '') {
@@ -31,7 +34,7 @@ final class Inventory
                 throw new InvalidArgumentException("Incompatible --type and --$key.");
             }
             $this->filter = $key;
-            $this->names = array_unique(explode(',', $options[$key]));
+            $this->names = array_values(array_unique(explode(',', $options[$key])));
             foreach ($this->names as $name) {
                 if (!preg_match('/\A[a-zA-Z0-9_][a-zA-Z0-9_-]*\z/', $name)) {
                     throw new InvalidArgumentException("Use comma-separated machine names with --$key.");
@@ -40,7 +43,12 @@ final class Inventory
         }
     }
 
-    /** Validate every extension before deciding whether a name is missing. */
+    /**
+     * Validate every extension before deciding whether a name is missing.
+     *
+     * @param array<array-key, mixed> $extensions
+     * @return non-empty-list<array<string, string>>
+     */
     public function extensions(array $extensions): array
     {
         if (!$extensions) {
@@ -70,7 +78,7 @@ final class Inventory
             if (isset($found[$key]) || isset($excluded[$key])) {
                 throw new UnexpectedValueException();
             }
-            if ($this->options['no-core']) {
+            if ($this->options['no-core'] ?? false) {
                 $path = $extension['path'] ?? null;
                 if (!is_string($path) || $path === '' || str_starts_with($path, '/')) {
                     throw new UnexpectedValueException();
@@ -85,8 +93,8 @@ final class Inventory
 
         ksort($found);
         $rows = [];
-        $type = $this->options['type'];
-        $status = $this->options['status'];
+        $type = $this->options['type'] ?? 'all';
+        $status = $this->options['status'] ?? 'all';
         $matches = static fn(array $row): bool =>
             ($type === 'all' || $type === $row['type']) && ($status === 'all' || $status === $row['status']);
 
@@ -112,7 +120,12 @@ final class Inventory
         return $rows;
     }
 
-    /** Count extensions by version. Targets in the total row count distinct environments. */
+    /**
+     * Count extensions by version. Targets in the total row count distinct environments.
+     *
+     * @param list<array<string, string|int>> $rows
+     * @return non-empty-list<array<string, string|int>>
+     */
     public static function summary(array $rows, int $targets): array
     {
         $empty = ['enabled' => 0, 'disabled' => 0, 'missing' => 0, 'no_match' => 0, 'errors' => 0];
@@ -131,6 +144,9 @@ final class Inventory
             $key = json_encode([$type, $name, $version], JSON_THROW_ON_ERROR);
             $groups[$key] ??= compact('type', 'name', 'version') + $empty + ['targets' => 0, 'detail' => ''];
             $category = $row['result'] === 'ok' ? $row['status'] : $row['result'];
+            if (!in_array($category, ['enabled', 'disabled', 'missing', 'no_match'], true)) {
+                throw new UnexpectedValueException('Unknown inventory result.');
+            }
             $groups[$key][$category]++;
             $groups[$key]['targets']++;
             $counts[$category]++;

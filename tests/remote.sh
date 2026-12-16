@@ -21,7 +21,7 @@ fi
 [[ "$3" == remote:drush && "$5" == -- && "$8" == --format=json ]]
 case "$4" in
   slow.test)
-    for i in {1..50}; do
+    for _ in {1..50}; do
       [[ -f "$HOME/fast-started" ]] && break
       sleep 0.05
     done

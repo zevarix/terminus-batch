@@ -3,9 +3,20 @@
     "description": "Read-only Drupal inventory, runtime, configuration drift and database update reports for Terminus 4.",
     "type": "terminus-plugin",
     "license": "MIT",
-    "keywords": ["terminus", "pantheon", "drupal", "drush", "inventory"],
+    "keywords": [
+        "terminus",
+        "pantheon",
+        "drupal",
+        "drush",
+        "inventory"
+    ],
     "require": {
         "php": ">=8.2"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1",
+        "phpstan/phpstan-deprecation-rules": "^2.0",
+        "squizlabs/php_codesniffer": "^4.0"
     },
     "autoload": {
         "psr-4": {
@@ -19,9 +30,29 @@
     },
     "scripts": {
         "lint": "find src tests -name '*.php' -print0 | xargs -0 -n1 php -l",
+        "cs": "phpcs --standard=phpcs.xml.dist",
+        "phpstan": "phpstan analyse --no-progress --memory-limit=1G",
+        "lint:shell": [
+            "bash -n tests/cli.sh",
+            "bash -n tests/remote.sh",
+            "shellcheck tests/*.sh"
+        ],
+        "lint:actions": "actionlint .github/workflows/*.yml",
+        "lint:docs": "node_modules/.bin/markdownlint-cli2 \"**/*.md\" \"#node_modules\" \"#vendor\"",
+        "lint:editor": "editorconfig-checker",
         "test": [
             "@lint",
             "bash tests/cli.sh"
+        ],
+        "check": [
+            "@composer validate --strict",
+            "@cs",
+            "@phpstan",
+            "@lint:shell",
+            "@lint:actions",
+            "@lint:docs",
+            "@lint:editor",
+            "@test"
         ]
     }
 }

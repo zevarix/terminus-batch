@@ -8,8 +8,17 @@ use InvalidArgumentException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
+/**
+ * @phpstan-type Options array{
+ *     stdin: bool, org: string, tag: string, env: string, 'dry-run': bool,
+ *     jobs: int|string, timeout: int|string, progress: bool, format: string,
+ *     summary?: bool, 'no-core'?: bool, module?: string, theme?: string,
+ *     project?: string, type?: string, status?: string
+ * }
+ */
 final class BatchRunner
 {
+    /** @param Options $options */
     public function __construct(private readonly array $options)
     {
         if (!in_array($options['format'], ['table', 'json', 'csv'], true)) {
@@ -22,7 +31,12 @@ final class BatchRunner
         }
     }
 
-    /** Limit parallelism while preserving input order in the final report. */
+    /**
+     * Limit parallelism while preserving input order in the final report.
+     *
+     * @param list<string> $targets
+     * @return list<array<string, string|int>>
+     */
     public function run(array $targets, Query $query, ?Inventory $inventory, bool $verbose): array
     {
         $jobs = (int) $this->options['jobs'];
@@ -69,7 +83,7 @@ final class BatchRunner
                 }
                 unset($active[$target]);
                 if ($progress) {
-                    self::progress(count($results), $total, $target, $results[$target][0]['result']);
+                    self::progress(count($results), $total, $target, (string) $results[$target][0]['result']);
                 }
             }
             if ($active && ($next === $total || count($active) >= $jobs)) {
@@ -88,6 +102,7 @@ final class BatchRunner
         return $rows;
     }
 
+    /** @return array{array{result: 'error', detail: string}} */
     private static function error(string $detail): array
     {
         return [['result' => 'error', 'detail' => $detail]];

@@ -10,8 +10,12 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 final class Report
 {
+    /** @param list<array<string, string|int>> $rows */
     public static function write(OutputInterface $output, array $rows, string $format): void
     {
+        if (!$rows) {
+            return;
+        }
         $columns = array_keys($rows[0]);
         if ($format === 'json') {
             $output->writeln(json_encode($rows, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT), OutputInterface::OUTPUT_RAW);
@@ -19,13 +23,25 @@ final class Report
         }
         if ($format === 'csv') {
             $stream = fopen('php://temp', 'w+');
-            fputcsv($stream, $columns, ',', '"', '');
-            foreach ($rows as $row) {
-                fputcsv($stream, array_map(self::csvCell(...), $row), ',', '"', '');
+            if ($stream === false) {
+                throw new \RuntimeException('Cannot open the CSV output stream.');
             }
-            rewind($stream);
-            $output->write(stream_get_contents($stream), false, OutputInterface::OUTPUT_RAW);
-            fclose($stream);
+            try {
+                if (fputcsv($stream, $columns, ',', '"', '') === false) {
+                    throw new \RuntimeException('Cannot write CSV headings.');
+                }
+                foreach ($rows as $row) {
+                    if (fputcsv($stream, array_map(self::csvCell(...), $row), ',', '"', '') === false) {
+                        throw new \RuntimeException('Cannot write a CSV row.');
+                    }
+                }
+                if (!rewind($stream) || ($csv = stream_get_contents($stream)) === false) {
+                    throw new \RuntimeException('Cannot read the CSV report.');
+                }
+                $output->write($csv, false, OutputInterface::OUTPUT_RAW);
+            } finally {
+                fclose($stream);
+            }
             return;
         }
 
@@ -33,7 +49,7 @@ final class Report
         $table->setStyle('compact')->setHeaders(array_map(self::heading(...), $columns));
         foreach ($rows as $row) {
             $table->addRow(array_map(static function (string|int $value): string {
-                return OutputFormatter::escape(preg_replace('/[\x00-\x1F\x7F]/', ' ', (string) $value));
+                return OutputFormatter::escape(preg_replace('/[\x00-\x1F\x7F]/', ' ', (string) $value) ?? '');
             }, array_values($row)));
         }
         $table->render();

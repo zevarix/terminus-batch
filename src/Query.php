@@ -14,16 +14,20 @@ enum Query: string
     case Config = 'config:status';
     case Updates = 'updatedb:status';
 
+    /** @return non-empty-list<string> */
     private function fields(): array
     {
         return match ($this) {
             self::Inventory => ['name', 'type', 'status', 'version', 'project'],
-            self::Status => ['drupal-version', 'php-version', 'drush-version', 'bootstrap', 'db-status', 'theme', 'admin-theme'],
+            self::Status => [
+                'drupal-version', 'php-version', 'drush-version', 'bootstrap', 'db-status', 'theme', 'admin-theme',
+            ],
             self::Config => ['name', 'state'],
             self::Updates => ['module', 'update_id', 'type', 'description'],
         };
     }
 
+    /** @return non-empty-list<string> */
     public function arguments(bool $noCore): array
     {
         $fields = $this->fields();
@@ -34,6 +38,7 @@ enum Query: string
         return [$this->value, '--fields=' . implode(',', $fields), '--format=json'];
     }
 
+    /** @return non-empty-list<string> */
     public function columns(bool $summary): array
     {
         $columns = match ($this) {
@@ -45,6 +50,7 @@ enum Query: string
         return [...$columns, 'result', 'detail'];
     }
 
+    /** @return non-empty-list<array<string, string|int>> */
     public function read(string $stdout, string $stderr, bool $summary, ?Inventory $inventory): array
     {
         // Drush 13 can exit successfully with a notice on stderr and no JSON.
@@ -56,13 +62,18 @@ enum Query: string
             throw new UnexpectedValueException();
         }
         return match ($this) {
-            self::Inventory => $inventory->extensions($data),
+            self::Inventory => ($inventory ?? throw new \LogicException('Missing inventory filters.'))
+                ->extensions($data),
             self::Status => $this->status($data),
             self::Config => $this->config($data, $summary),
             self::Updates => $this->updates($data, $summary),
         };
     }
 
+    /**
+     * @param array<array-key, mixed> $data
+     * @return non-empty-list<array<string, string|int>>
+     */
     private function status(array $data): array
     {
         // Only emit the requested fields, even if Drush returns additional metadata.
@@ -79,6 +90,10 @@ enum Query: string
         return [$row + ['result' => 'ok']];
     }
 
+    /**
+     * @param array<array-key, mixed> $data
+     * @return non-empty-list<array<string, string|int>>
+     */
     private function config(array $data, bool $summary): array
     {
         $states = ['Different' => 'different', 'Only in DB' => 'db_only', 'Only in sync dir' => 'sync_only'];
@@ -99,6 +114,10 @@ enum Query: string
         return $rows ?: [['result' => 'clean']];
     }
 
+    /**
+     * @param array<array-key, mixed> $data
+     * @return non-empty-list<array<string, string|int>>
+     */
     private function updates(array $data, bool $summary): array
     {
         $rows = [];
